@@ -16,6 +16,19 @@ app = typer.Typer(help="Web Scraper CLI - Scrape URLs with JavaScript rendering"
 console = Console()
 
 
+def _completion_message(mode: int) -> str:
+    """Return a mode-specific completion message."""
+    if mode == 1:
+        return "[bold green]✓ Single URL scraping completed![/bold green]"
+    if mode == 2:
+        return "[bold green]✓ Category scraping completed![/bold green]"
+    if mode == 3:
+        return "[bold green]✓ All categories scraping completed![/bold green]"
+    if mode == 4:
+        return "[bold green]✓ Configuration check completed![/bold green]"
+    return "[bold green]✓ Operation completed![/bold green]"
+
+
 def get_excel_path() -> str:
     """Find Excel file or prompt user."""
     data_dir = Config.DATA_DIR
@@ -138,7 +151,7 @@ def run_interactive_loop():
             Logger.error("Invalid mode selected")
             continue
         
-        console.print("\n[bold green]✓ Scraping completed![/bold green]\n")
+        console.print(f"\n{_completion_message(mode)}\n")
 
 
 @app.command()
@@ -217,7 +230,7 @@ def main(
         Logger.error("Invalid mode selected")
         raise typer.Exit(1)
     
-    console.print("\n[bold green]✓ Scraping completed![/bold green]\n")
+    console.print(f"\n{_completion_message(mode)}\n")
 
 
 def run():

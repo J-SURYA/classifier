@@ -26,3 +26,7 @@ class Config:
     # Scroll settings for lazy-loading
     ENABLE_SCROLL = True
     SCROLL_DELAY = 0.3  # seconds
+
+    # Logging
+    LOG_LEVEL = "INFO"
+    LOG_FILE = BASE_DIR / "scraper.log"

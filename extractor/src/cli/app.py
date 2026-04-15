@@ -16,6 +16,19 @@ app = typer.Typer(help="Documentation Extractor CLI - Extract structured content
 console = Console()
 
 
+def _completion_message(mode: int) -> str:
+    """Return a mode-specific completion message."""
+    if mode == 1:
+        return "[bold green]✓ All categories extraction completed![/bold green]"
+    if mode == 2:
+        return "[bold green]✓ Category extraction completed![/bold green]"
+    if mode == 3:
+        return "[bold green]✓ Single file extraction completed![/bold green]"
+    if mode == 4:
+        return "[bold green]✓ Configuration check completed![/bold green]"
+    return "[bold green]✓ Operation completed![/bold green]"
+
+
 def get_scraped_directory() -> Path:
     """Get category directory or prompt user."""
     if Config.OUTPUT_DIR.exists():
@@ -219,7 +232,7 @@ def run_interactive_loop():
             Logger.error("Invalid mode selected")
             continue
         
-        console.print("\n[bold green]✓ Extraction completed![/bold green]\n")
+        console.print(f"\n{_completion_message(mode)}\n")
 
 
 @app.command()
@@ -285,7 +298,7 @@ def main(
         Logger.error("Invalid mode selected")
         raise typer.Exit(1)
     
-    console.print("\n[bold green]✓ Extraction completed![/bold green]\n")
+    console.print(f"\n{_completion_message(mode)}\n")
 
 
 def run():

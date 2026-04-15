@@ -1,63 +1,93 @@
-"""Logging utilities for the scraper."""
-import sys
-from datetime import datetime
+"""Logging utilities for the scraper system."""
+import logging
+from pathlib import Path
 from typing import Optional
 
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+from rich.panel import Panel
+
+from ..config import Config
 
 console = Console()
 
 
 class Logger:
-    """Handles all logging output for the scraper."""
+    """Simple logging utility."""
     
-    @staticmethod
-    def info(message: str):
-        console.print(f"[blue]INFO:[/blue] {message}")
+    _initialized = False
     
-    @staticmethod
-    def success(message: str):
-        console.print(f"[green]✓[/green] {message}")
-    
-    @staticmethod
-    def error(message: str):
-        console.print(f"[red]ERROR:[/red] {message}")
-    
-    @staticmethod
-    def warning(message: str):
-        console.print(f"[yellow]WARNING:[/yellow] {message}")
-    
-    @staticmethod
-    def progress(category: str, current: int, total: int):
-        console.print(f"Processing category: [cyan]{category}[/cyan] ({current}/{total} completed)")
-    
-    @staticmethod
-    def sheet_start(sheet_name: str):
-        console.print(f"\n[bold]Started processing:[/bold] [cyan]{sheet_name}[/cyan]")
-    
-    @staticmethod
-    def sheet_end(sheet_name: str, success: int, failed: int):
-        console.print(
-            f"[bold]Completed:[/bold] [cyan]{sheet_name}[/cyan] | "
-            f"[green]Success: {success}[/green] | [red]Failed: {failed}[/red]"
+    @classmethod
+    def _setup(cls):
+        """Setup logging configuration."""
+        if cls._initialized:
+            return
+        
+        # Create log directory if needed
+        Config.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Configure logging
+        logging.basicConfig(
+            level=getattr(logging, Config.LOG_LEVEL),
+            format='%(asctime)s - %(levelname)s - %(message)s',
+            handlers=[
+                logging.FileHandler(Config.LOG_FILE, encoding='utf-8')
+            ]
         )
+        cls._initialized = True
     
-    @staticmethod
-    def url_result(url: str, status: str, paths: Optional[dict] = None, error: Optional[str] = None):
+    @classmethod
+    def info(cls, message: str):
+        cls._setup()
+        logging.info(message)
+        console.print(f"[cyan]  ℹ  {message}[/cyan]")
+    
+    @classmethod
+    def error(cls, message: str):
+        cls._setup()
+        logging.error(message)
+        console.print(f"[red]  ✗  {message}[/red]")
+    
+    @classmethod
+    def warning(cls, message: str):
+        cls._setup()
+        logging.warning(message)
+        console.print(f"[yellow]  ⚠  {message}[/yellow]")
+    
+    @classmethod
+    def debug(cls, message: str):
+        cls._setup()
+        logging.debug(message)
+        console.print(f"[dim]  ▸  {message}[/dim]")
+    
+    @classmethod
+    def success(cls, message: str):
+        cls._setup()
+        logging.info(message)
+        console.print(f"[green]  ✓  {message}[/green]")
+    
+    @classmethod
+    def section(cls, title: str):
+        console.print(Panel(f"[bold]{title}[/bold]", expand=False))
+    
+    @classmethod
+    def sheet_start(cls, sheet_name: str):
+        cls.info(f"{'='*60}")
+        cls.info(f"Processing sheet: {sheet_name}")
+        cls.info(f"{'='*60}")
+    
+    @classmethod
+    def sheet_end(cls, sheet_name: str, success: int, failed: int):
+        cls.info(f"Sheet '{sheet_name}' complete: {success} succeeded, {failed} failed")
+    
+    @classmethod
+    def url_result(cls, url: str, status: str, paths: Optional[dict] = None, error: Optional[str] = None):
         if status == "success" and paths:
-            console.print(f"  [green]✓[/green] {url}")
-            console.print(f"    → {paths.get('rendered', 'N/A')}")
-            console.print(f"    → {paths.get('parsed', 'N/A')}")
+            cls.success(url)
+            cls.debug(f"    → {paths.get('rendered', 'N/A')}")
+            cls.debug(f"    → {paths.get('parsed', 'N/A')}")
         else:
-            console.print(f"  [red]✗[/red] {url} | Reason: {error or 'Unknown error'}")
-
-    @staticmethod
-    def create_progress():
-        return Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            console=console
-        )
+            cls.error(f"{url}: {error or 'Unknown error'}")
+    
+    @classmethod
+    def progress(cls, category: str, current: int, total: int):
+        cls.info(f"  Progress: {current}/{total} URLs processed")

@@ -1,6 +1,6 @@
-# Web Scraper & Content Extractor CLI
+# Web Scraper, Extractor & Classifier CLI
 
-Production-grade web scraping and content extraction system with JavaScript rendering support.
+Production-grade web scraping, content extraction, and webpage classification system.
 
 ## Features
 
@@ -18,15 +18,24 @@ Production-grade web scraping and content extraction system with JavaScript rend
 - **Metadata Extraction**: Captures titles, descriptions, URLs, and languages
 - **Batch Processing**: Concurrent extraction with progress tracking
 
+### Trainer
+- **Model**: Sentence-BERT (`all-MiniLM-L6-v2`) + Logistic Regression
+- **Split**: 80% train / 20% test per category, drawn from `extractor.json`
+- **Outputs**: Pickled model artefact + `trainer.json` report with accuracy,
+  classification report, confusion matrix, and per-category page lists
+- **Centroids**: Per-category embedding centroids stored alongside the model
+  for downstream outlier scoring during prediction
+
 ## Installation
 
 ```bash
-# Run setup script (creates venv, installs dependencies)
+# Run setup script (creates venv, installs dependencies, downloads SBERT model)
 bash setup.sh
 
 # Or manually:
 pip install -r requirements.txt
 playwright install chromium
+python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
 ```
 
 ## Usage
@@ -46,6 +55,12 @@ python scraper/main.py -m 2 -e data/urls.xlsx -c "sports"
 
 # All categories
 python scraper/main.py -m 3 -e data/urls.xlsx
+
+# Configure directories
+python scraper/main.py -m 4
+
+# With custom directories
+python scraper/main.py -m 3 -e data/urls.xlsx -d /path/to/data -o /path/to/output
 ```
 
 ### Extractor - Interactive Mode
@@ -71,6 +86,29 @@ python extractor/main.py --mode 4
 python extractor/main.py --mode 1 --scraped-dir /path/to/output
 ```
 
+### Trainer - Interactive Mode
+```bash
+python trainer/main.py
+```
+
+### Trainer - Command Line Options
+```bash
+# Train on all categories
+python trainer/main.py --mode 1
+
+# Train on specific categories
+python trainer/main.py --mode 2 --categories "FAQs,Blog,Documentation"
+
+# Show output directory info
+python trainer/main.py --mode 3
+
+# Configure directories
+python trainer/main.py --mode 4
+
+# Custom directories
+python trainer/main.py --mode 1 --output-dir /path/to/output --models-dir /path/to/models
+```
+
 ## Project Structure
 
 ```
@@ -79,12 +117,15 @@ Classifier/
 ├── output/ 
 │   └── Category_Name/
 │       ├── scraper.json                   # Scraper status for all URLs in category
-│       ├── extractor.json                 # Extractor status for all URLs in category
+│       ├── extractor.json                 # Extractor status for all URLs in category  ← trainer reads this
 │       └── abc123/                        # Unique ID for URL
 │           ├── raw.html                   # Rendered HTML (scraper)
 │           ├── parsed.html                # Cleaned HTML (scraper)
 │           ├── data.json                  # Structured extraction (extractor)
-│           └── data.txt                   # Plain text extraction (extractor)
+│           └── data.txt                   # Plain text extraction (extractor)  ← trainer reads this
+├── models/                                # Saved model artefacts
+│   ├── classifier.pkl                     # SBERT + LR + centroids
+│   └── trainer.json                       # Training run report
 ├── scraper/                               # Scraping module
 │   ├── main.py                            # Scraper entry point
 │   └── src/
@@ -107,7 +148,18 @@ Classifier/
 │       │   ├── content_parser.py          # Content parsing
 │       │   ├── storage.py                 # Output management
 │       │   └── extractor.py               # Batch processor
-│       └── utils/logger.py
+│       ├── utils/logger.py
+│       └── config.py
+├── trainer/                               # Training module
+│   ├── main.py                            # Trainer entry point
+│   └── src/
+│       ├── cli/app.py                     # CLI interface
+│       ├── core/
+│       │   ├── data_loader.py             # Reads extractor.json, splits 75/25
+│       │   ├── model_trainer.py           # SBERT encode + LR fit + centroids
+│       │   ├── storage.py                 # Saves trainer.json report
+│       │   └── trainer.py                 # Orchestrator
+│       ├── utils/logger.py
 │       └── config.py
 ├── README.md
 ├── requirements.txt
@@ -127,6 +179,17 @@ Classifier/
 - `MAX_CONCURRENT_CATEGORIES`: Concurrent categories (default: 3)
 - `MIN_TEXT_LENGTH`: Minimum text length (default: 10)
 - `OUTPUT_FORMATS`: Output formats (default: `["json", "txt"]`)
+
+### Trainer Config (`trainer/src/config.py`)
+- `TRAIN_RATIO`: Fraction of pages used for training (default: 0.80)
+- `MIN_CONTENT_WORDS`: Minimum words for a page to be included (default: 50)
+- `MIN_USABLE_PAGES_PER_CATEGORY`: Minimum pages needed per category (default: 50)
+- `SBERT_MODEL`: Sentence-BERT model name (default: `all-MiniLM-L6-v2`)
+- `RANDOM_SEED`: Shuffle seed for reproducible splits (default: 42)
+- `ENABLE_CHUNKING`: Enable chunking for long documents (default: True)
+- `CHUNK_SIZE`: Words per chunk (default: 200, approx 256 tokens)
+- `CHUNK_OVERLAP`: Words overlap between chunks (default: 50)
+- `MAX_CHUNKS_PER_PAGE`: Maximum chunks per page (default: 10)
 
 ## Output
 
@@ -162,4 +225,49 @@ output/
     abc123/
       data.json              # Structured content (JSON)
       data.txt               # Plain text content
+```
+
+### Trainer Output
+```
+models/
+  classifier.pkl             # Pickled model (SBERT + LR + centroids)
+  trainer.json               # Training report with metrics
+```
+
+## Pipeline Order
+
+```
+scraper  →  extractor  →  trainer
+```
+
+## trainer.json — Output Report Structure
+
+```json
+{
+  "timestamp": "2026-04-13T10:22:00",
+  "model_file": "models/classifier.pkl",
+  "sbert_model": "all-MiniLM-L6-v2",
+  "split_ratio": { "train": 0.75, "test": 0.25 },
+  "stats": {
+    "categories": 5,
+    "total_train": 312,
+    "total_test": 104,
+    "accuracy": 0.9231
+  },
+  "classification_report": "...",
+  "confusion_matrix": [[...]],
+  "categories": ["Blog", "FAQs", "Docs", "Tutorial", "Reference"],
+  "per_category": [
+    {
+      "category": "FAQs",
+      "total_in_extractor": 93,
+      "skipped": 8,
+      "usable": 85,
+      "train": 64,
+      "test": 21,
+      "train_pages": [{ "file_id": "...", "url": "...", "word_count": 1240 }],
+      "test_pages":  [{ "file_id": "...", "url": "...", "word_count": 860  }]
+    }
+  ]
+}
 ```
