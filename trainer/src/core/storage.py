@@ -17,8 +17,8 @@ class TrainerStorage:
         self.models_dir = Config.MODELS_DIR
         self.models_dir.mkdir(parents=True, exist_ok=True)
     
-    def save_report(self, train_result: TrainResult, splits: List[CategorySplit]) -> str:
-        """Build and write trainer.json."""
+    def save_report(self, train_result: TrainResult, splits: List[CategorySplit], version: str) -> str:
+        """Build and write trainer_{version}.json and update latest.json."""
         per_category = []
         
         for s in splits:
@@ -40,8 +40,9 @@ class TrainerStorage:
             })
         
         report = {
+            "version": version,
             "timestamp": datetime.now().isoformat(),
-            "model_file": train_result.model_path,
+            "model_file": f"models/{Config.MODEL_FILE_TEMPLATE.format(version=version)}",
             "sbert_model": Config.SBERT_MODEL,
             "split_ratio": {"train": Config.TRAIN_RATIO, "test": round(1 - Config.TRAIN_RATIO, 2)},
             "stats": {
@@ -56,11 +57,38 @@ class TrainerStorage:
             "per_category": per_category,
         }
         
-        report_path = self.models_dir / Config.TRAINER_REPORT
+        report_file = Config.REPORT_FILE_TEMPLATE.format(version=version)
+        report_path = self.models_dir / report_file
         report_path.write_text(
             json.dumps(report, indent=2, ensure_ascii=False),
             encoding='utf-8'
         )
+
+        latest = {
+            "version": version,
+            "model_file": f"models/{Config.MODEL_FILE_TEMPLATE.format(version=version)}",
+            "report_file": f"models/{report_file}",
+            "accuracy": round(train_result.accuracy, 4),
+            "timestamp": datetime.now().isoformat(),
+        }
+        latest_path = self.models_dir / Config.LATEST_FILE
+        latest_path.write_text(json.dumps(latest, indent=2), encoding="utf-8")
+
+        self._prune_old_versions()
         
         Logger.success(f"Report saved → {report_path}")
         return str(report_path)
+
+    def _prune_old_versions(self) -> None:
+        """Keep only the latest N versioned model/report pairs."""
+        pkls = sorted(self.models_dir.glob("classifier_v*.pkl"), key=lambda p: p.name)
+        excess = len(pkls) - Config.MAX_MODEL_VERSIONS
+        if excess <= 0:
+            return
+
+        for pkl in pkls[:excess]:
+            version = pkl.stem[len("classifier_"):]
+            pkl.unlink(missing_ok=True)
+            report = self.models_dir / Config.REPORT_FILE_TEMPLATE.format(version=version)
+            report.unlink(missing_ok=True)
+            Logger.info(f"Pruned old version: {version}")

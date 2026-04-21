@@ -1,6 +1,8 @@
 """Model trainer using Sentence-BERT and Logistic Regression with chunking support."""
+import hashlib
 import pickle
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -25,6 +27,7 @@ class TrainResult:
     train_count: int
     test_count: int
     model_path: str
+    version: str = ""
     per_category_counts: Dict[str, Dict[str, int]] = field(default_factory=dict)
 
 
@@ -119,12 +122,14 @@ class ModelTrainer:
         
         return self._evaluate(X_test, test_labels, len(train_pages), len(test_pages))
     
-    def save(self, models_dir: Path = None) -> str:
+    def save(self, models_dir: Path = None, version: str = None) -> str:
         """Persist trained artefact."""
         models_dir = models_dir or Config.MODELS_DIR
         models_dir.mkdir(parents=True, exist_ok=True)
+        version = version or self.generate_version(0.0)
         
         artefact = {
+            "version": version,
             "sbert_model": Config.SBERT_MODEL,
             "clf": self.clf,
             "le": self.le,
@@ -135,12 +140,21 @@ class ModelTrainer:
             "chunk_overlap": Config.CHUNK_OVERLAP,
         }
         
-        model_path = models_dir / Config.MODEL_FILE
+        model_file = Config.MODEL_FILE_TEMPLATE.format(version=version)
+        model_path = models_dir / model_file
         with open(model_path, "wb") as f:
             pickle.dump(artefact, f)
         
         Logger.success(f"Model saved → {model_path}")
         return str(model_path)
+
+    def generate_version(self, accuracy: float) -> str:
+        """Create sortable model version string with timestamp, accuracy, and hash."""
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        acc_str = f"{accuracy * 100:.2f}".replace(".", "p")
+        payload = pickle.dumps({"categories": self.categories})
+        hash6 = hashlib.md5(payload).hexdigest()[:6]
+        return f"v{ts}_{acc_str}_{hash6}"
     
     def _compute_centroids(self, X_train: np.ndarray, train_labels: List[str]) -> Dict[str, np.ndarray]:
         """Mean embedding vector for each category."""

@@ -1,4 +1,4 @@
-# Web Scraper, Extractor & Classifier CLI
+# Web Scraper, Extractor, Trainer & Predictor CLI
 
 Production-grade web scraping, content extraction, and webpage classification system.
 
@@ -25,6 +25,13 @@ Production-grade web scraping, content extraction, and webpage classification sy
   classification report, confusion matrix, and per-category page lists
 - **Centroids**: Per-category embedding centroids stored alongside the model
   for downstream outlier scoring during prediction
+
+### Predictor
+- **Input Modes**: Single URL or CSV batch classification
+- **Runtime Pipeline**: Scrape + extract + classify in one flow per URL
+- **Model Selection**: Uses `latest` or an explicit model version
+- **Review Signals**: Confidence, ambiguity, outlier, and extraction quality checks
+- **Outputs**: Per-URL `prediction.json` (success only) and batch `results.json`
 
 ## Installation
 
@@ -109,6 +116,32 @@ python trainer/main.py --mode 4
 python trainer/main.py --mode 1 --output-dir /path/to/output --models-dir /path/to/models
 ```
 
+### Predictor - Interactive Mode
+```bash
+python predictor/main.py
+```
+
+### Predictor - Command Line Options
+```bash
+# Classify single URL
+python predictor/main.py --mode 1 --url "https://example.com"
+
+# Classify URLs from CSV
+python predictor/main.py --mode 2 -f data/Test.csv -c URL
+
+# Show prediction history
+python predictor/main.py --mode 3
+
+# Show configured directories
+python predictor/main.py --mode 4
+
+# Use custom model and rank
+python predictor/main.py --mode 1 -u "https://example.com" -v latest -r 5
+
+# With custom directories
+python predictor/main.py --mode 2 -f data/Test.csv -c URL -d /path/to/models -p /path/to/prediction
+```
+
 ## Project Structure
 
 ```
@@ -161,6 +194,19 @@ Classifier/
 │       │   └── trainer.py                 # Orchestrator
 │       ├── utils/logger.py
 │       └── config.py
+├── predictor/                             # Prediction module
+│   ├── main.py                            # Predictor entry point
+│   └── src/
+│       ├── cli/app.py                     # CLI interface
+│       ├── core/
+│       │   ├── predictor.py               # Orchestrator
+│       │   ├── page_loader.py             # Runtime scrape + extract loader
+│       │   ├── model_loader.py            # Loads trained model artefacts
+│       │   ├── classifier.py              # LR inference + rank output
+│       │   ├── review_evaluator.py        # Review + Unknown rejection logic
+│       │   └── storage.py                 # prediction.json, results.json, index.jsonl
+│       ├── utils/logger.py
+│       └── config.py
 ├── README.md
 ├── requirements.txt
 └── setup.sh
@@ -190,6 +236,16 @@ Classifier/
 - `CHUNK_SIZE`: Words per chunk (default: 200, approx 256 tokens)
 - `CHUNK_OVERLAP`: Words overlap between chunks (default: 50)
 - `MAX_CHUNKS_PER_PAGE`: Maximum chunks per page (default: 10)
+
+### Predictor Config (`predictor/src/config.py`)
+- `DEFAULT_MODEL_VERSION`: Model version to load (default: `latest`)
+- `DEFAULT_CLASSIFICATION_RANK`: Top-N predictions returned (default: 1)
+- `MAX_CONCURRENT`: Concurrent URL processing for CSV mode (default: 5)
+- `LOW_CONFIDENCE_THRESHOLD`: Review flag threshold for low-confidence predictions
+- `AMBIGUITY_MARGIN_THRESHOLD`: Review flag threshold for top-1 vs top-2 ambiguity
+- `UNKNOWN_CONFIDENCE_THRESHOLD`: Confidence threshold for assigning `Unknown`
+- `UNKNOWN_AMBIGUITY_MARGIN_THRESHOLD`: Margin threshold for assigning `Unknown`
+- `PREDICTION_DIR`: Root directory for predictor outputs
 
 ## Output
 
@@ -234,10 +290,38 @@ models/
   trainer.json               # Training report with metrics
 ```
 
+### Predictor Output
+
+#### Single URL Mode
+```
+prediction/
+  <url_id>/
+    raw.html                 # Runtime scraped HTML
+    parsed.html              # Cleaned HTML
+    data.json                # Runtime extraction output
+    data.txt                 # Runtime extraction text
+    prediction.json          # Detailed prediction output (success only)
+    results.json             # Single-run summary
+```
+
+#### CSV Mode
+```
+prediction/
+  <batch_id>/
+    <url_id>/                # Present for successful URLs
+      raw.html
+      parsed.html
+      data.json
+      data.txt
+      prediction.json
+    results.json             # Batch summary (includes failed URLs)
+  index.jsonl                # Success history index
+```
+
 ## Pipeline Order
 
 ```
-scraper  →  extractor  →  trainer
+scraper  →  extractor  →  trainer  →  predictor
 ```
 
 ## trainer.json — Output Report Structure

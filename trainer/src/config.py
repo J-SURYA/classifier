@@ -28,9 +28,11 @@ class Config:
     CHUNK_OVERLAP = 50
     MAX_CHUNKS_PER_PAGE = 50
     
-    # Output files
-    MODEL_FILE = "classifier.pkl"
-    TRAINER_REPORT = "trainer.json"
+    # Versioned output
+    MODEL_FILE_TEMPLATE = "classifier_{version}.pkl"
+    REPORT_FILE_TEMPLATE = "trainer_{version}.json"
+    LATEST_FILE = "latest.json"
+    MAX_MODEL_VERSIONS = 10
     
     # Logging
     LOG_LEVEL = "INFO"

@@ -128,10 +128,13 @@ class Trainer:
             Logger.error("Training failed.")
             return None
         
-        model_path = mt.save(Config.MODELS_DIR)
+        version = mt.generate_version(result.accuracy)
+        result.version = version
+
+        model_path = mt.save(Config.MODELS_DIR, version)
         result.model_path = model_path
         
-        report_path = self.storage.save_report(result, splits)
+        report_path = self.storage.save_report(result, splits, version)
         
         Logger.training_end(result.accuracy, model_path)
         return model_path

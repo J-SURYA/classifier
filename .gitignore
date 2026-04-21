@@ -10,8 +10,11 @@ __pycache__/
 # Output
 output/
 
-# models
+# Models
 models/
+
+# Prediction
+prediction/
 
 # Docs
 docs/ 

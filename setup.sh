@@ -3,7 +3,7 @@
 # Web Scraper Setup Script
 
 echo "═══════════════════════════════════════════════════════════════════════════════"
-echo "             Web Scraper, Extractor & Classifier - Setup Script                "
+echo "      Web Scraper, Extractor, Trainer & Predictor - Setup Script              "
 echo "═══════════════════════════════════════════════════════════════════════════════"
 echo
 
@@ -75,8 +75,22 @@ echo "     -m 4                        Configure directories"
 echo "     -o PATH                     Set output directory"
 echo "     -d PATH                     Set models directory"
 echo
+echo "5. RUN PREDICTOR:"
+echo "   python predictor/main.py -m 1 -u https://example.com"
+echo
+echo "   Options:"
+echo "     -m 1 -u URL                 Classify single URL"
+echo "     -m 2 -f PATH -c COLUMN      Classify URLs from CSV"
+echo "     -m 3                        Show prediction history"
+echo "     -m 4                        Show predictor directories"
+echo "     -r N                        Set top-N rank output"
+echo "     -v VERSION                  Use specific model (or latest)"
+echo "     -d PATH                     Set models directory"
+echo "     -p PATH                     Set prediction output directory"
+echo
 echo "Or run interactively:"
 echo "   python scraper/main.py        Interactive scraper"
 echo "   python extractor/main.py      Interactive extractor"
 echo "   python trainer/main.py        Interactive trainer"
+echo "   python predictor/main.py      Interactive predictor"
 echo

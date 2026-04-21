@@ -68,12 +68,24 @@ class ContentParser:
     def _find_main_content(self) -> Optional[Tag]:
         """Find the main content container."""
         selectors = [
-            'main', 'article', '[role="main"]',
+            'main', '[role="main"]',
+            '#all-stories', '.bodyContent', '#site-content',
             '.main-content', '.content', '#content',
             '.documentation', '.docs-content', '.rm-Article',
             '.rm-Markdown', '.markdown-body', '.prose',
-            '.content-body', '.page-content'
+            '.content-body', '.page-content',
+            'article'
         ]
+
+        articles = self.soup.find_all('article')
+        if len(articles) > 1:
+            for article in articles:
+                parent = article.parent
+                while isinstance(parent, Tag):
+                    if len(parent.find_all('article')) > 1 and parent.get_text(strip=True):
+                        return parent
+                    parent = parent.parent
+
         for selector in selectors:
             element = self.soup.select_one(selector)
             if element and element.get_text(strip=True):
