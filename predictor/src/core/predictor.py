@@ -52,7 +52,40 @@ class Predictor:
         batch_id: str,
         classification_rank: int = Config.DEFAULT_CLASSIFICATION_RANK,
     ) -> List[dict]:
-        """Classify a list of URLs as a named batch. URLs are processed with bounded concurrency; input order is preserved."""
+        """Classify a list of URLs as a named CSV batch."""
+        return await self._predict_batch(
+            urls=urls,
+            batch_id=batch_id,
+            classification_rank=classification_rank,
+            source_mode="csv",
+            save_default_summary=True,
+        )
+
+    async def predict_labelled(
+        self,
+        urls: List[str],
+        batch_id: str,
+        classification_rank: int = Config.DEFAULT_CLASSIFICATION_RANK,
+        save_default_summary: bool = False,
+    ) -> List[dict]:
+        """Classify a labelled-test URL list while preserving input order."""
+        return await self._predict_batch(
+            urls=urls,
+            batch_id=batch_id,
+            classification_rank=classification_rank,
+            source_mode="labelled",
+            save_default_summary=save_default_summary,
+        )
+
+    async def _predict_batch(
+        self,
+        urls: List[str],
+        batch_id: str,
+        classification_rank: int,
+        source_mode: str,
+        save_default_summary: bool,
+    ) -> List[dict]:
+        """Classify URLs in a named batch with bounded concurrency."""
         semaphore = asyncio.Semaphore(Config.MAX_CONCURRENT)
         batch_root = Config.PREDICTION_DIR / batch_id
 
@@ -60,14 +93,15 @@ class Predictor:
             async with semaphore:
                 folder = self.storage.get_folder(url, batch_id)
                 result = await self._predict_url(
-                    url, folder, "csv", batch_id, classification_rank
+                    url, folder, source_mode, batch_id, classification_rank
                 )
                 return idx, result
 
         pairs = await asyncio.gather(*[_process(i, u) for i, u in enumerate(urls)])
         ordered = [r for _, r in sorted(pairs, key=lambda x: x[0])]
 
-        await self.storage.save_results(batch_root, ordered, "csv")
+        if save_default_summary:
+            await self.storage.save_results(batch_root, ordered, source_mode)
         return ordered
 
     async def _predict_url(
@@ -201,6 +235,7 @@ class Predictor:
             "source_url": url,
             "url_id": url_id,
             "model_version": self.model_loader.version,
+            "input_text_hash": input_text_hash,
             "cache_hit": page_data.cache_hit,
             # B1 source
             "source": {

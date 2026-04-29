@@ -40,6 +40,7 @@ class ModelTrainer:
         self.le = None
         self.centroids = {}
         self.categories = []
+        self.temperature = Config.DEFAULT_TEMPERATURE
     
     def _encode(self, pages: List[Page], label: str) -> Tuple[np.ndarray, List[str]]:
         """Encode pages, with chunking computes average embeddings across chunks."""
@@ -119,6 +120,10 @@ class ModelTrainer:
         
         Logger.info("Computing category centroids...")
         self.centroids = self._compute_centroids(X_train, train_labels)
+
+        Logger.info("Fitting temperature on validation split...")
+        self.temperature = self._fit_temperature(X_test, test_labels)
+        Logger.info(f"Temperature set to {self.temperature:.4f}")
         
         return self._evaluate(X_test, test_labels, len(train_pages), len(test_pages))
     
@@ -135,6 +140,7 @@ class ModelTrainer:
             "le": self.le,
             "centroids": self.centroids,
             "categories": self.categories,
+            "temperature": float(self.temperature),
             "chunking_enabled": Config.ENABLE_CHUNKING,
             "chunk_size": Config.CHUNK_SIZE,
             "chunk_overlap": Config.CHUNK_OVERLAP,
@@ -205,3 +211,43 @@ class ModelTrainer:
             test_count=test_count,
             model_path="",
         )
+
+    def _fit_temperature(self, X_val: np.ndarray, val_labels: List[str]) -> float:
+        """Pick temperature with minimum NLL on validation logits."""
+        if X_val.shape[0] == 0 or not val_labels:
+            return Config.DEFAULT_TEMPERATURE
+
+        y_val = self.le.transform(val_labels)
+        logits = self._decision_logits(X_val)
+        temps = np.linspace(Config.TEMP_GRID_MIN, Config.TEMP_GRID_MAX, Config.TEMP_GRID_STEPS)
+
+        best_t = Config.DEFAULT_TEMPERATURE
+        best_nll = float("inf")
+
+        for t in temps:
+            probs = self._softmax(logits / max(0.05, float(t)))
+            nll = self._nll(y_val, probs)
+            if nll < best_nll:
+                best_nll = nll
+                best_t = float(t)
+
+        return round(best_t, 6)
+
+    def _decision_logits(self, X_val: np.ndarray) -> np.ndarray:
+        """Return stable multi-class logits for temperature search."""
+        logits = self.clf.decision_function(X_val)
+        if logits.ndim == 1:
+            logits = np.vstack([-logits, logits]).T
+        return logits.astype(np.float64)
+
+    @staticmethod
+    def _softmax(logits: np.ndarray) -> np.ndarray:
+        shifted = logits - np.max(logits, axis=1, keepdims=True)
+        exps = np.exp(shifted)
+        return exps / (np.sum(exps, axis=1, keepdims=True) + 1e-12)
+
+    @staticmethod
+    def _nll(y_true: np.ndarray, probs: np.ndarray) -> float:
+        idx = np.arange(y_true.shape[0])
+        p = np.clip(probs[idx, y_true], 1e-12, 1.0)
+        return float(-np.mean(np.log(p)))

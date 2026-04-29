@@ -1,14 +1,15 @@
 """CLI application for the predictor using Typer."""
 
 import csv
-import hashlib
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
+import pandas as pd
 import typer
 from rich.console import Console
 from rich.prompt import Prompt, IntPrompt
@@ -29,9 +30,15 @@ def _build_predictor(model_version: str = Config.DEFAULT_MODEL_VERSION):
 
 
 def _make_batch_id(csv_path: Path) -> str:
-    """Stable batch_id from CSV filename + content hash."""
-    h = hashlib.md5(csv_path.name.encode()).hexdigest()[:6]
-    return f"{csv_path.stem}_{h}"
+    """Timestamped CSV batch_id so each run gets a new output folder."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"csv_{ts}"
+
+
+def _make_labelled_batch_id(workbook_path: Path) -> str:
+    """Timestamped batch_id so each labelled run gets a new output folder."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"labelled_{ts}"
 
 
 def _is_valid_url(raw: str) -> bool:
@@ -47,6 +54,186 @@ def _normalise_url(raw: str) -> str:
     if not raw.startswith(("http://", "https://")):
         raw = "https://" + raw
     return raw
+
+
+def _normalise_name(name: str) -> str:
+    """Normalise labels/sheet names for lenient matching."""
+    return re.sub(r"[^a-z0-9]+", "", (name or "").strip().lower())
+
+
+def _find_url_column(df: pd.DataFrame, preferred: str = "URL") -> Optional[str]:
+    """Find URL column with case-insensitive fallback."""
+    if preferred in df.columns:
+        return preferred
+
+    preferred_norm = preferred.strip().lower()
+    for col in df.columns:
+        if str(col).strip().lower() == preferred_norm:
+            return col
+
+    for col in df.columns:
+        if str(col).strip().lower() == "url":
+            return col
+    return None
+
+
+def _extract_labelled_cases(
+    workbook_path: Path,
+    model_categories: List[str],
+    url_column: str = "URL",
+) -> Optional[dict]:
+    """Return labelled URL cases from workbook sheets matching trained categories."""
+    if not workbook_path.exists():
+        Logger.error(f"Workbook not found: {workbook_path}")
+        return None
+
+    try:
+        excel = pd.ExcelFile(workbook_path)
+    except Exception as exc:
+        Logger.error(f"Cannot open workbook: {exc}")
+        return None
+
+    category_lookup: Dict[str, str] = {
+        _normalise_name(cat): cat for cat in model_categories
+    }
+
+    matched_sheets: List[dict] = []
+    ignored_sheets: List[str] = []
+    cases: List[dict] = []
+    invalid_rows: List[dict] = []
+    rows_scanned = 0
+
+    for sheet_name in excel.sheet_names:
+        norm = _normalise_name(sheet_name)
+        expected_category = category_lookup.get(norm)
+        if not expected_category:
+            ignored_sheets.append(sheet_name)
+            continue
+
+        try:
+            df = pd.read_excel(excel, sheet_name=sheet_name)
+        except Exception as exc:
+            Logger.warning(f"Cannot parse sheet '{sheet_name}': {exc}")
+            ignored_sheets.append(sheet_name)
+            continue
+
+        col = _find_url_column(df, url_column)
+        if not col:
+            Logger.warning(
+                f"Skipping sheet '{sheet_name}' (missing URL column '{url_column}')"
+            )
+            ignored_sheets.append(sheet_name)
+            continue
+
+        valid_for_sheet = 0
+        for idx, val in enumerate(df[col].tolist(), start=2):
+            rows_scanned += 1
+            raw = str(val).strip() if val is not None else ""
+            if not raw or raw.lower() == "nan":
+                invalid_rows.append(
+                    {
+                        "sheet": sheet_name,
+                        "row": idx,
+                        "value": "(empty)",
+                        "reason": "Empty cell",
+                    }
+                )
+                continue
+
+            normalised = _normalise_url(raw)
+            if not _is_valid_url(normalised):
+                invalid_rows.append(
+                    {
+                        "sheet": sheet_name,
+                        "row": idx,
+                        "value": raw,
+                        "reason": "Invalid URL format",
+                    }
+                )
+                continue
+
+            cases.append(
+                {
+                    "url": normalised,
+                    "expected_category": expected_category,
+                    "sheet_name": sheet_name,
+                    "row_number": idx,
+                }
+            )
+            valid_for_sheet += 1
+
+        matched_sheets.append(
+            {
+                "sheet_name": sheet_name,
+                "expected_category": expected_category,
+                "rows_scanned": len(df),
+                "valid_urls": valid_for_sheet,
+            }
+        )
+
+    found_category_norms = {_normalise_name(s["expected_category"]) for s in matched_sheets}
+    missing_categories = [
+        cat for cat in model_categories if _normalise_name(cat) not in found_category_norms
+    ]
+
+    table = Table(title="Labelled Workbook Preflight", show_lines=True)
+    table.add_column("Metric", style="cyan")
+    table.add_column("Count", style="white", justify="right")
+    table.add_row("Workbook sheets", str(len(excel.sheet_names)))
+    table.add_row("Matched category sheets", str(len(matched_sheets)))
+    table.add_row("Rows scanned", str(rows_scanned))
+    table.add_row("Valid URLs", str(len(cases)))
+    table.add_row("Invalid/empty", str(len(invalid_rows)))
+    table.add_row("Missing model categories", str(len(missing_categories)))
+    console.print(table)
+
+    if ignored_sheets:
+        console.print(
+            "[yellow]Ignored sheets (no matching model category or invalid format): "
+            + ", ".join(ignored_sheets[:10])
+            + (" ..." if len(ignored_sheets) > 10 else "")
+            + "[/yellow]"
+        )
+
+    if missing_categories:
+        console.print(
+            "[yellow]Model categories missing in workbook: "
+            + ", ".join(missing_categories[:10])
+            + (" ..." if len(missing_categories) > 10 else "")
+            + "[/yellow]"
+        )
+
+    if invalid_rows:
+        console.print("\n[bold yellow]First 5 invalid rows:[/bold yellow]")
+        inv_table = Table(show_lines=True)
+        inv_table.add_column("Sheet", style="red")
+        inv_table.add_column("Row", style="red", justify="right")
+        inv_table.add_column("Value", style="yellow")
+        inv_table.add_column("Reason", style="white")
+        for r in invalid_rows[:5]:
+            inv_table.add_row(r["sheet"], str(r["row"]), r["value"], r["reason"])
+        console.print(inv_table)
+
+    if not cases:
+        Logger.error("No valid labelled URLs found. Aborting.")
+        return None
+
+    answer = Prompt.ask(
+        f"\nProceed with [bold]{len(cases)}[/bold] labelled URLs?",
+        choices=["y", "n"],
+        default="n",
+    )
+    if answer.lower() != "y":
+        console.print("[yellow]Aborted by user.[/yellow]")
+        return None
+
+    return {
+        "cases": cases,
+        "matched_sheets": matched_sheets,
+        "ignored_sheets": ignored_sheets,
+        "missing_categories": missing_categories,
+        "rows_scanned": rows_scanned,
+    }
 
 
 def _preflight_csv(csv_path: Path, url_column: str) -> Optional[List[str]]:
@@ -224,6 +411,175 @@ def _show_history() -> None:
     console.print(table)
 
 
+def _build_labelled_results_payload(
+    workbook_path: Path,
+    model_version: str,
+    batch_id: str,
+    cases: List[dict],
+    predictions: List[dict],
+    matched_sheets: List[dict],
+    ignored_sheets: List[str],
+    missing_categories: List[str],
+    url_column: str,
+) -> dict:
+    """Build dedicated results.json format for labelled workbook prediction."""
+    total = len(cases)
+    succeeded = 0
+    failed = 0
+    correct = 0
+    flagged = 0
+
+    per_category: Dict[str, dict] = {}
+    rows: List[dict] = []
+
+    for case, pred in zip(cases, predictions):
+        expected = case["expected_category"]
+        bucket = per_category.setdefault(
+            expected,
+            {
+                "category": expected,
+                "samples": 0,
+                "succeeded": 0,
+                "failed": 0,
+                "correct": 0,
+                "incorrect": 0,
+                "accuracy": 0.0,
+            },
+        )
+        bucket["samples"] += 1
+
+        if pred.get("status") != "success":
+            failed += 1
+            bucket["failed"] += 1
+            row = {
+                "url": case["url"],
+                "sheet_name": case["sheet_name"],
+                "row_number": case["row_number"],
+                "expected_category": expected,
+                "status": "failed",
+                "predicted_category": "",
+                "final_category": "",
+                "is_correct": False,
+                "error": pred.get("error", "unknown"),
+                "url_id": pred.get("url_id", ""),
+            }
+            rows.append(row)
+            continue
+
+        succeeded += 1
+        bucket["succeeded"] += 1
+
+        clf = pred.get("classification", {})
+        rev = pred.get("review", {})
+        ranked = clf.get("ranked_predictions", [{}])
+        top = ranked[0] if ranked else {}
+        raw_ranked = clf.get("raw_ranked_predictions", [{}])
+        raw_top = raw_ranked[0] if raw_ranked else {}
+
+        predicted = clf.get("raw_predicted_category") or raw_top.get("category", "")
+        final_category = clf.get("predicted_category") or top.get("category", "")
+        is_correct = final_category == expected
+
+        if is_correct:
+            correct += 1
+            bucket["correct"] += 1
+        else:
+            bucket["incorrect"] += 1
+
+        if rev.get("requires_review"):
+            flagged += 1
+
+        rows.append(
+            {
+                "url": case["url"],
+                "sheet_name": case["sheet_name"],
+                "row_number": case["row_number"],
+                "expected_category": expected,
+                "status": "success",
+                "predicted_category": predicted,
+                "final_category": final_category,
+                "is_correct": is_correct,
+                "confidence_score": top.get("confidence_score", 0.0),
+                "score_margin": clf.get("score_margin", 0.0),
+                "requires_review": rev.get("requires_review", False),
+                "review_reasons": rev.get("review_reasons", []),
+                "rejected_to_unknown": clf.get("rejected_to_unknown", False),
+                "error": "",
+                "url_id": pred.get("url_id", ""),
+            }
+        )
+
+    for bucket in per_category.values():
+        bucket["accuracy"] = round(
+            (bucket["correct"] / bucket["samples"]) if bucket["samples"] else 0.0,
+            6,
+        )
+
+    incorrect = total - correct
+    overall_accuracy = (correct / total) if total else 0.0
+    evaluated_accuracy = (correct / succeeded) if succeeded else 0.0
+
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source_mode": "labelled",
+        "test_type": "single_workbook_overall",
+        "batch_id": batch_id,
+        "input": {
+            "workbook_path": str(workbook_path),
+            "url_column": url_column,
+            "matched_sheets": matched_sheets,
+            "ignored_sheets": ignored_sheets,
+            "missing_model_categories": missing_categories,
+        },
+        "model": {
+            "model_version": model_version,
+        },
+        "stats": {
+            "total_samples": total,
+            "succeeded": succeeded,
+            "failed": failed,
+            "correct": correct,
+            "incorrect": incorrect,
+            "flagged_review": flagged,
+            "overall_accuracy": round(overall_accuracy, 6),
+            "evaluated_accuracy": round(evaluated_accuracy, 6),
+        },
+        "per_category": sorted(
+            per_category.values(), key=lambda x: x["category"].lower()
+        ),
+        "results": rows,
+    }
+
+
+def _display_labelled_summary(payload: dict) -> None:
+    """Render labelled test accuracy summary."""
+    stats = payload.get("stats", {})
+    console.print("\n[bold green]Labelled Evaluation Summary[/bold green]")
+    console.print(
+        f"Total: {stats.get('total_samples', 0)}, "
+        f"Correct: {stats.get('correct', 0)}, "
+        f"Failed: {stats.get('failed', 0)}, "
+        f"Overall accuracy: {stats.get('overall_accuracy', 0):.2%}"
+    )
+
+    table = Table(title="Per-Category Accuracy", show_lines=True)
+    table.add_column("Category", style="cyan")
+    table.add_column("Samples", style="white", justify="right")
+    table.add_column("Correct", style="green", justify="right")
+    table.add_column("Failed", style="red", justify="right")
+    table.add_column("Accuracy", style="white", justify="right")
+
+    for row in payload.get("per_category", []):
+        table.add_row(
+            row.get("category", ""),
+            str(row.get("samples", 0)),
+            str(row.get("correct", 0)),
+            str(row.get("failed", 0)),
+            f"{row.get('accuracy', 0.0):.2%}",
+        )
+    console.print(table)
+
+
 def run_interactive() -> None:
     console.print("\n[bold blue]═══ Predictor CLI ═══[/bold blue]\n")
 
@@ -233,11 +589,12 @@ def run_interactive() -> None:
         console.print("  2. Classify from CSV")
         console.print("  3. Show prediction history")
         console.print("  4. Configure directories")
-        console.print("  5. Exit")
+        console.print("  5. Classify labelled workbook")
+        console.print("  6. Exit")
 
         mode = IntPrompt.ask("\nChoice", default=1)
 
-        if mode == 5:
+        if mode == 6:
             console.print("\n[bold yellow]Goodbye![/bold yellow]\n")
             break
 
@@ -298,6 +655,57 @@ def run_interactive() -> None:
                 Config.PREDICTION_DIR = p
                 console.print(f"[green]Updated: {Config.PREDICTION_DIR}[/green]")
 
+        elif mode == 5:
+            workbook = Path(Prompt.ask("Labelled workbook path (.xlsx)"))
+            url_col = Prompt.ask("URL column name", default="URL")
+            rank = IntPrompt.ask(
+                "Classification rank", default=Config.DEFAULT_CLASSIFICATION_RANK
+            )
+            mv = Prompt.ask("Model version", default=Config.DEFAULT_MODEL_VERSION)
+
+            try:
+                predictor = _build_predictor(mv)
+                extracted = _extract_labelled_cases(
+                    workbook,
+                    predictor.model_loader.categories,
+                    url_column=url_col,
+                )
+                if extracted is None:
+                    continue
+
+                cases = extracted["cases"]
+                urls = [c["url"] for c in cases]
+                batch_id = _make_labelled_batch_id(workbook)
+
+                predictions = run_async(
+                    predictor.predict_labelled(urls, batch_id, rank)
+                )
+
+                payload = _build_labelled_results_payload(
+                    workbook_path=workbook,
+                    model_version=predictor.model_loader.version,
+                    batch_id=batch_id,
+                    cases=cases,
+                    predictions=predictions,
+                    matched_sheets=extracted["matched_sheets"],
+                    ignored_sheets=extracted["ignored_sheets"],
+                    missing_categories=extracted["missing_categories"],
+                    url_column=url_col,
+                )
+
+                out_root = Config.PREDICTION_DIR / batch_id
+                out_root.mkdir(parents=True, exist_ok=True)
+                out_path = out_root / "results.json"
+                out_path.write_text(
+                    json.dumps(payload, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                Logger.success(f"Labelled results saved → {out_path}")
+                _display_labelled_summary(payload)
+
+            except Exception as exc:
+                Logger.error(str(exc))
+
         else:
             Logger.error("Invalid mode selected")
             continue
@@ -307,10 +715,11 @@ def run_interactive() -> None:
 
 @app.command()
 def main(
-    mode: Optional[int] = typer.Option(None, "--mode", "-m", help="1=single, 2=csv, 3=history, 4=config"),
+    mode: Optional[int] = typer.Option(None, "--mode", "-m", help="1=single, 2=csv, 3=history, 4=config, 5=labelled"),
     url: Optional[str] = typer.Option(None, "--url", "-u", help="URL for mode 1"),
     csv_file: Optional[Path] = typer.Option(None, "--csv", "-f", help="CSV file path for mode 2"),
     url_column: Optional[str] = typer.Option(None, "--url-column", "-c", help="URL column name for mode 2"),
+    labelled_file: Optional[Path] = typer.Option(None, "--labelled-file", "-l", help="Labelled workbook path (.xlsx) for mode 5"),
     rank: int = typer.Option(Config.DEFAULT_CLASSIFICATION_RANK, "--rank", "-r", help="Number of top predictions to return"),
     model_version: str = typer.Option(Config.DEFAULT_MODEL_VERSION, "--model-version", "-v", help="Model version or 'latest'"),
     models_dir: Optional[Path] = typer.Option(None, "--models-dir", "-d", help="Override models directory"),
@@ -372,6 +781,56 @@ def main(
         console.print(f"  Models directory:     {Config.MODELS_DIR}")
         console.print(f"  Prediction directory: {Config.PREDICTION_DIR}")
         console.print("\nUse --models-dir and --prediction-dir to override.")
+
+    elif mode == 5:
+        if not labelled_file:
+            Logger.error("--labelled-file required for mode 5")
+            raise typer.Exit(1)
+
+        url_col = url_column or "URL"
+        try:
+            predictor = _build_predictor(model_version)
+            extracted = _extract_labelled_cases(
+                labelled_file,
+                predictor.model_loader.categories,
+                url_column=url_col,
+            )
+            if extracted is None:
+                raise typer.Exit(1)
+
+            cases = extracted["cases"]
+            urls = [c["url"] for c in cases]
+            batch_id = _make_labelled_batch_id(labelled_file)
+
+            predictions = run_async(predictor.predict_labelled(urls, batch_id, rank))
+
+            payload = _build_labelled_results_payload(
+                workbook_path=labelled_file,
+                model_version=predictor.model_loader.version,
+                batch_id=batch_id,
+                cases=cases,
+                predictions=predictions,
+                matched_sheets=extracted["matched_sheets"],
+                ignored_sheets=extracted["ignored_sheets"],
+                missing_categories=extracted["missing_categories"],
+                url_column=url_col,
+            )
+
+            out_root = Config.PREDICTION_DIR / batch_id
+            out_root.mkdir(parents=True, exist_ok=True)
+            out_path = out_root / "results.json"
+            out_path.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            Logger.success(f"Labelled results saved → {out_path}")
+            _display_labelled_summary(payload)
+
+        except typer.Exit:
+            raise
+        except Exception as exc:
+            Logger.error(str(exc))
+            raise typer.Exit(1)
 
     else:
         Logger.error("Invalid mode selected")

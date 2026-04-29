@@ -21,17 +21,17 @@ Production-grade web scraping, content extraction, and webpage classification sy
 ### Trainer
 - **Model**: Sentence-BERT (`all-MiniLM-L6-v2`) + Logistic Regression
 - **Split**: 80% train / 20% test per category, drawn from `extractor.json`
-- **Outputs**: Pickled model artefact + `trainer.json` report with accuracy,
-  classification report, confusion matrix, and per-category page lists
+- **Outputs**: Versioned model artefact + versioned `trainer_*.json` report
+  with accuracy, classification report, confusion matrix, and per-category lists
 - **Centroids**: Per-category embedding centroids stored alongside the model
   for downstream outlier scoring during prediction
 
 ### Predictor
-- **Input Modes**: Single URL or CSV batch classification
+- **Input Modes**: Single URL, CSV batch classification, or labelled workbook evaluation
 - **Runtime Pipeline**: Scrape + extract + classify in one flow per URL
 - **Model Selection**: Uses `latest` or an explicit model version
 - **Review Signals**: Confidence, ambiguity, outlier, and extraction quality checks
-- **Outputs**: Per-URL `prediction.json` (success only) and batch `results.json`
+- **Outputs**: Per-URL `prediction.json` (success only), batch `results.json`, and labelled evaluation `results.json` with accuracy stats
 
 ## Installation
 
@@ -84,7 +84,7 @@ python extractor/main.py --mode 1
 python extractor/main.py --mode 2 --category Documentation_API
 
 # Extract single file
-python extractor/main.py --mode 3 --file output/Documentation_API/0a888172/parsed.html
+python extractor/main.py --mode 3 --file output/result/Documentation_API/0a888172/parsed.html
 
 # Configure directories
 python extractor/main.py --mode 4
@@ -129,6 +129,9 @@ python predictor/main.py --mode 1 --url "https://example.com"
 # Classify URLs from CSV
 python predictor/main.py --mode 2 -f data/Test.csv -c URL
 
+# Classify labelled workbook data
+python predictor/main.py --mode 5 -l data/Predict.xlsx -c URL
+
 # Show prediction history
 python predictor/main.py --mode 3
 
@@ -140,6 +143,9 @@ python predictor/main.py --mode 1 -u "https://example.com" -v latest -r 5
 
 # With custom directories
 python predictor/main.py --mode 2 -f data/Test.csv -c URL -d /path/to/models -p /path/to/prediction
+
+# Labelled workbook with custom directories
+python predictor/main.py --mode 5 -l data/Predict.xlsx -c URL -d /path/to/models -p /path/to/prediction
 ```
 
 ## Project Structure
@@ -148,17 +154,19 @@ python predictor/main.py --mode 2 -f data/Test.csv -c URL -d /path/to/models -p 
 Classifier/
 ├── data/                                  # Input Excel files
 ├── output/ 
-│   └── Category_Name/
-│       ├── scraper.json                   # Scraper status for all URLs in category
-│       ├── extractor.json                 # Extractor status for all URLs in category  ← trainer reads this
-│       └── abc123/                        # Unique ID for URL
-│           ├── raw.html                   # Rendered HTML (scraper)
-│           ├── parsed.html                # Cleaned HTML (scraper)
-│           ├── data.json                  # Structured extraction (extractor)
-│           └── data.txt                   # Plain text extraction (extractor)  ← trainer reads this
+│   └── result/
+│       └── Category_Name/
+│           ├── scraper.json               # Scraper status for all URLs in category
+│           ├── extractor.json             # Extractor status for all URLs in category  ← trainer reads this
+│           └── abc123/                    # Unique ID for URL
+│               ├── raw.html               # Rendered HTML (scraper)
+│               ├── parsed.html            # Cleaned HTML (scraper)
+│               ├── data.json              # Structured extraction (extractor)
+│               └── data.txt               # Plain text extraction (extractor)  ← trainer reads this
 ├── models/                                # Saved model artefacts
-│   ├── classifier.pkl                     # SBERT + LR + centroids
-│   └── trainer.json                       # Training run report
+│   ├── classifier_v*.pkl                  # SBERT + LR + centroids
+│   ├── trainer_v*.json                    # Training run report
+│   └── latest.json                        # Pointer to latest model/report
 ├── scraper/                               # Scraping module
 │   ├── main.py                            # Scraper entry point
 │   └── src/
@@ -188,7 +196,7 @@ Classifier/
 │   └── src/
 │       ├── cli/app.py                     # CLI interface
 │       ├── core/
-│       │   ├── data_loader.py             # Reads extractor.json, splits 75/25
+│       │   ├── data_loader.py             # Reads extractor.json, splits 80/20
 │       │   ├── model_trainer.py           # SBERT encode + LR fit + centroids
 │       │   ├── storage.py                 # Saves trainer.json report
 │       │   └── trainer.py                 # Orchestrator
@@ -228,14 +236,14 @@ Classifier/
 
 ### Trainer Config (`trainer/src/config.py`)
 - `TRAIN_RATIO`: Fraction of pages used for training (default: 0.80)
-- `MIN_CONTENT_WORDS`: Minimum words for a page to be included (default: 50)
-- `MIN_USABLE_PAGES_PER_CATEGORY`: Minimum pages needed per category (default: 50)
+- `MIN_CONTENT_WORDS`: Minimum words for a page to be included (default: 200)
+- `MIN_USABLE_PAGES_PER_CATEGORY`: Minimum pages needed per category (default: 40)
 - `SBERT_MODEL`: Sentence-BERT model name (default: `all-MiniLM-L6-v2`)
 - `RANDOM_SEED`: Shuffle seed for reproducible splits (default: 42)
 - `ENABLE_CHUNKING`: Enable chunking for long documents (default: True)
 - `CHUNK_SIZE`: Words per chunk (default: 200, approx 256 tokens)
 - `CHUNK_OVERLAP`: Words overlap between chunks (default: 50)
-- `MAX_CHUNKS_PER_PAGE`: Maximum chunks per page (default: 10)
+- `MAX_CHUNKS_PER_PAGE`: Maximum chunks per page (default: 50)
 
 ### Predictor Config (`predictor/src/config.py`)
 - `DEFAULT_MODEL_VERSION`: Model version to load (default: `latest`)
@@ -254,21 +262,23 @@ Classifier/
 #### Category Mode
 ```
 output/
-  category_name/
-    scraper.json
-    abc123/
-      raw.html           # Rendered HTML
-      parsed.html        # Cleaned HTML (scripts/styles removed)
+  result/
+    category_name/
+      scraper.json
+      abc123/
+        raw.html           # Rendered HTML
+        parsed.html        # Cleaned HTML (scripts/styles removed)
 ```
 
 #### Single URL Mode
 ```
 output/
-  single_20240408_123456/
-    scraper.json
-    abc123/
-      raw.html
-      parsed.html
+  result/
+    single_20240408_123456/
+      scraper.json
+      abc123/
+        raw.html
+        parsed.html
 ```
 
 ### Extractor Output
@@ -276,18 +286,20 @@ output/
 #### Category Mode
 ```
 output/
-  category_name/
-    extractor.json
-    abc123/
-      data.json              # Structured content (JSON)
-      data.txt               # Plain text content
+  result/
+    category_name/
+      extractor.json
+      abc123/
+        data.json              # Structured content (JSON)
+        data.txt               # Plain text content
 ```
 
 ### Trainer Output
 ```
 models/
-  classifier.pkl             # Pickled model (SBERT + LR + centroids)
-  trainer.json               # Training report with metrics
+  classifier_v*.pkl          # Pickled model (SBERT + LR + centroids)
+  trainer_v*.json            # Training report with metrics
+  latest.json                # Pointer to latest model/report
 ```
 
 ### Predictor Output
@@ -307,7 +319,7 @@ prediction/
 #### CSV Mode
 ```
 prediction/
-  <batch_id>/
+  csv_<timestamp>/
     <url_id>/                # Present for successful URLs
       raw.html
       parsed.html
@@ -316,6 +328,19 @@ prediction/
       prediction.json
     results.json             # Batch summary (includes failed URLs)
   index.jsonl                # Success history index
+```
+
+#### Labelled Mode
+```
+prediction/
+  labelled_<timestamp>/
+    <url_id>/                # Present for successful URLs
+      raw.html
+      parsed.html
+      data.json
+      data.txt
+      prediction.json
+    results.json             # Labelled test summary with accuracy stats
 ```
 
 ## Pipeline Order

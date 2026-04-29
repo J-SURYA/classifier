@@ -48,9 +48,17 @@ class PredictionStorage:
             return None
         try:
             cached = json.loads(pred_file.read_text(encoding="utf-8"))
+            cached_model_version = (
+                cached.get("model_version")
+                or cached.get("source", {}).get("model_version")
+            )
+            cached_input_hash = (
+                cached.get("input_text_hash")
+                or cached.get("source", {}).get("input_text_hash")
+            )
             if (
-                cached.get("model_version") == model_version
-                and cached.get("input_text_hash") == input_text_hash
+                cached_model_version == model_version
+                and cached_input_hash == input_text_hash
             ):
                 return cached
         except Exception:
@@ -159,7 +167,7 @@ def _build_summary(results: List[dict], source_mode: str) -> dict:
                     "language_detected", ""
                 ),
                 "model_version": r.get("model_version", ""),
-                "folder_url": r.get("folder_url", ""),
+                "folder_url": r.get("source", {}).get("folder_url", ""),
                 "cache_hit": r.get("cache_hit", False),
             }
         )

@@ -81,6 +81,7 @@ echo
 echo "   Options:"
 echo "     -m 1 -u URL                 Classify single URL"
 echo "     -m 2 -f PATH -c COLUMN      Classify URLs from CSV"
+echo "     -m 5 -l PATH -c COLUMN      Classify labelled workbook data"
 echo "     -m 3                        Show prediction history"
 echo "     -m 4                        Show predictor directories"
 echo "     -r N                        Set top-N rank output"

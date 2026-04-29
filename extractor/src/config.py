@@ -5,7 +5,7 @@ from pathlib import Path
 class Config:
     # Paths
     BASE_DIR = Path(__file__).parent.parent.parent
-    OUTPUT_DIR = BASE_DIR / "output"
+    OUTPUT_DIR = BASE_DIR / "output/result"
     
     # Concurrency settings
     MAX_CONCURRENT = 5  # Number of files to process concurrently

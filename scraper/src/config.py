@@ -6,7 +6,7 @@ class Config:
     # Paths
     BASE_DIR = Path(__file__).parent.parent.parent
     DATA_DIR = BASE_DIR / "data"
-    OUTPUT_DIR = BASE_DIR / "output"
+    OUTPUT_DIR = BASE_DIR / "output/result"
     
     # Browser settings
     TIMEOUT = 30000  # 30 seconds
