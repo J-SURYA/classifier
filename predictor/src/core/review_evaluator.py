@@ -28,9 +28,9 @@ def apply_confidence_rejection(classification: ClassificationResult) -> Rejectio
     """Apply confidence/margin gate and assign Unknown when prediction is uncertain."""
     reasons: List[str] = []
     top_confidence = classification.ranked_predictions[0].confidence_score
-    low_top_probability = top_confidence < Config.UNKNOWN_CONFIDENCE_THRESHOLD
+    low_top_probability = top_confidence < Config.PP_UNKNOWN_CONFIDENCE_THRESHOLD
     top_class_ambiguity = (
-        classification.score_margin < Config.UNKNOWN_AMBIGUITY_MARGIN_THRESHOLD
+        classification.score_margin < Config.PP_UNKNOWN_MARGIN_THRESHOLD
     )
 
     if low_top_probability:

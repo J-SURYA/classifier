@@ -656,7 +656,7 @@ def run_interactive() -> None:
                 console.print(f"[green]Updated: {Config.PREDICTION_DIR}[/green]")
 
         elif mode == 5:
-            workbook = Path(Prompt.ask("Labelled workbook path (.xlsx)"))
+            workbook = Path(Prompt.ask("Labelled workbook path (.xlsx)", default=str(Config.LABELLED_DATA_DIR)))
             url_col = Prompt.ask("URL column name", default="URL")
             rank = IntPrompt.ask(
                 "Classification rank", default=Config.DEFAULT_CLASSIFICATION_RANK
@@ -719,7 +719,7 @@ def main(
     url: Optional[str] = typer.Option(None, "--url", "-u", help="URL for mode 1"),
     csv_file: Optional[Path] = typer.Option(None, "--csv", "-f", help="CSV file path for mode 2"),
     url_column: Optional[str] = typer.Option(None, "--url-column", "-c", help="URL column name for mode 2"),
-    labelled_file: Optional[Path] = typer.Option(None, "--labelled-file", "-l", help="Labelled workbook path (.xlsx) for mode 5"),
+    labelled_file: Optional[Path] = typer.Option(Config.LABELLED_DATA_DIR, "--labelled-file", "-l", help="Labelled workbook path (.xlsx) for mode 5"),
     rank: int = typer.Option(Config.DEFAULT_CLASSIFICATION_RANK, "--rank", "-r", help="Number of top predictions to return"),
     model_version: str = typer.Option(Config.DEFAULT_MODEL_VERSION, "--model-version", "-v", help="Model version or 'latest'"),
     models_dir: Optional[Path] = typer.Option(None, "--models-dir", "-d", help="Override models directory"),

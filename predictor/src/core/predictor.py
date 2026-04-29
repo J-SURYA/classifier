@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -15,9 +16,11 @@ from ..core.page_loader import PageLoader, PageData
 from ..core.embedder import embed, embed_chunks_sync
 from ..core.classifier import classify
 from ..core.outlier_scorer import score_outlier
+from ..core.outlier_scorer import OutlierResult
 from ..core.evidence_analyzer import analyze_evidence
 from ..core.quality_analyzer import analyze_quality, analyze_structure
-from ..core.review_evaluator import evaluate_review, apply_confidence_rejection
+from ..core.review_evaluator import evaluate_review
+from ..core.post_processor import PostProcessor
 from ..core.storage import PredictionStorage
 
 
@@ -27,8 +30,12 @@ class Predictor:
     def __init__(self, model_version: str = Config.DEFAULT_MODEL_VERSION):
         self.model_loader = ModelLoader()
         self.model_loader.load(model_version)
+        Logger.info(f"Model load time: {self.model_loader.load_seconds:.4f}s")
         self.page_loader = PageLoader()
         self.storage = PredictionStorage()
+        self.post_processor = PostProcessor(self.model_loader, Config)
+        self._timing_full: List[float] = []
+        self._timing_post_extract: List[float] = []
 
     async def predict_single(
         self,
@@ -36,6 +43,7 @@ class Predictor:
         classification_rank: int = Config.DEFAULT_CLASSIFICATION_RANK,
     ) -> List[dict]:
         """Classify a single URL. Returns a list with one result dict."""
+        start_idx = len(self._timing_full)
         folder = self.storage.get_folder(url)
         result = await self._predict_url(
             url, folder, "single_url", None, classification_rank
@@ -44,6 +52,7 @@ class Predictor:
         # Only successful predictions are saved
         if result.get("status") == "success":
             await self.storage.save_results(folder, [result], "single_url")
+        self._log_and_reset_timings(start_idx)
         return [result]
 
     async def predict_csv(
@@ -86,6 +95,7 @@ class Predictor:
         save_default_summary: bool,
     ) -> List[dict]:
         """Classify URLs in a named batch with bounded concurrency."""
+        start_idx = len(self._timing_full)
         semaphore = asyncio.Semaphore(Config.MAX_CONCURRENT)
         batch_root = Config.PREDICTION_DIR / batch_id
 
@@ -102,6 +112,7 @@ class Predictor:
 
         if save_default_summary:
             await self.storage.save_results(batch_root, ordered, source_mode)
+        self._log_and_reset_timings(start_idx)
         return ordered
 
     async def _predict_url(
@@ -115,6 +126,7 @@ class Predictor:
         """Run the full pipeline for one URL. Never raises — returns error dict on failure."""
         Logger.url_start(url)
         url_id = folder.name
+        total_start = time.perf_counter()
 
         try:
             # Page loading (cache or live pipeline)
@@ -133,35 +145,52 @@ class Predictor:
             page_embedding = await embed(page_data.text, self.model_loader)
 
             # Classify
-            classification = classify(
+            raw_classification = classify(
                 page_embedding, self.model_loader, classification_rank
             )
 
-            # Outlier
-            outlier = score_outlier(
-                page_embedding,
-                classification.predicted_category,
-                self.model_loader,
-            )
-
-            # Evidence (uses clf.coef_, centroids, decision scores)
             structured_content = page_data.data_json.get("structured_content", [])
-            evidence = analyze_evidence(
-                text=page_data.text,
-                structured_content=structured_content,
-                url=url,
-                classification=classification,
-                model_loader=self.model_loader,
-                page_embedding=page_embedding,
-            )
 
             # Quality + Structure
             quality = analyze_quality(page_data.text, page_data.data_json)
             structure = analyze_structure(page_data.data_json)
 
+            # Post-process (6 levels)
+            processed = self.post_processor.process(
+                ml_result=raw_classification,
+                embedding=page_embedding,
+                page_text=page_data.text,
+                url=url,
+                structured_content=structured_content,
+                extraction_quality=quality.extraction_quality,
+            )
+
+            classification = self._classification_from_processed(
+                raw=raw_classification,
+                processed=processed,
+                classification_rank=classification_rank,
+            )
+
+            # Outlier
+            outlier = OutlierResult(
+                predicted_distance=processed.predicted_distance,
+                nearest_category=processed.nearest_category,
+                nearest_distance=processed.nearest_distance,
+                divergence=processed.divergence,
+            )
+
+            # Evidence (uses clf.coef_, centroids, decision scores)
+            evidence = analyze_evidence(
+                text=page_data.text,
+                structured_content=structured_content,
+                url=url,
+                classification=raw_classification,
+                model_loader=self.model_loader,
+                page_embedding=page_embedding,
+            )
+
             # Review
             review = evaluate_review(classification, quality, outlier)
-            rejection = apply_confidence_rejection(classification)
 
             # Assemble result
             result = self._assemble(
@@ -177,7 +206,8 @@ class Predictor:
                 quality,
                 structure,
                 review,
-                rejection,
+                processed,
+                raw_classification,
             )
 
             # Persist
@@ -198,9 +228,14 @@ class Predictor:
 
             Logger.url_done(
                 url,
-                rejection.assigned_category,
+                processed.category,
                 classification.ranked_predictions[0].confidence_score,
             )
+
+            total_elapsed = time.perf_counter() - total_start
+            no_scrape_elapsed = max(0.0, total_elapsed - page_data.scrape_seconds)
+            self._timing_full.append(total_elapsed)
+            self._timing_post_extract.append(no_scrape_elapsed)
             return result
 
         except Exception as exc:
@@ -211,6 +246,26 @@ class Predictor:
 
             self.storage.cleanup_folder(folder)
             return error_result
+
+    def _log_and_reset_timings(self, start_idx: int) -> None:
+        full_slice = self._timing_full[start_idx:]
+        post_slice = self._timing_post_extract[start_idx:]
+        if full_slice:
+            avg_full = sum(full_slice) / len(full_slice)
+            Logger.info(f"Avg time per URL (scrape to output): {avg_full:.4f}s")
+        if post_slice:
+            avg_post = sum(post_slice) / len(post_slice)
+            Logger.info(
+                "Avg time per URL (extract to output, without scrape): "
+                f"{avg_post:.4f}s"
+            )
+
+        if start_idx == 0:
+            self._timing_full.clear()
+            self._timing_post_extract.clear()
+        else:
+            del self._timing_full[start_idx:]
+            del self._timing_post_extract[start_idx:]
 
     def _assemble(
         self,
@@ -226,7 +281,8 @@ class Predictor:
         quality,
         structure,
         review,
-        rejection,
+        processed,
+        raw_classification,
     ) -> dict:
         folder_url = str(page_data.folder)
         return {
@@ -256,9 +312,9 @@ class Predictor:
             },
             # B2 classification
             "classification": {
-                "predicted_category": rejection.assigned_category,
-                "rejected_to_unknown": rejection.rejected_to_unknown,
-                "rejection_reasons": rejection.rejection_reasons,
+                "predicted_category": processed.category,
+                "rejected_to_unknown": processed.rejected_to_unknown,
+                "rejection_reasons": processed.rejection_reasons,
                 "ranked_predictions": [
                     {
                         "rank": rp.rank,
@@ -270,6 +326,19 @@ class Predictor:
                 "category_scores": classification.category_scores,
                 "score_margin": classification.score_margin,
                 "multi_category_risk": classification.multi_category_risk,
+                "postprocess_flags": processed.flags,
+                "postprocess_confidence_zone": processed.confidence_zone,
+                "raw_predicted_category": raw_classification.predicted_category,
+                "raw_ranked_predictions": [
+                    {
+                        "rank": rp.rank,
+                        "category": rp.category,
+                        "confidence_score": rp.confidence_score,
+                    }
+                    for rp in raw_classification.ranked_predictions
+                ],
+                "raw_category_scores": raw_classification.category_scores,
+                "raw_score_margin": raw_classification.score_margin,
             },
             # B3 evidence
             "evidence": {
@@ -321,3 +390,40 @@ class Predictor:
             "batch_id": batch_id or "",
             "error": error,
         }
+
+    @staticmethod
+    def _classification_from_processed(raw, processed, classification_rank: int):
+        ordered = sorted(
+            processed.all_scores.items(),
+            key=lambda kv: kv[1],
+            reverse=True,
+        )
+        top_n = min(classification_rank, len(ordered))
+        ranked = [
+            {
+                "rank": i + 1,
+                "category": cat,
+                "confidence_score": round(float(score), 6),
+            }
+            for i, (cat, score) in enumerate(ordered[:top_n])
+        ]
+
+        from ..core.classifier import RankedPrediction, ClassificationResult
+
+        ranked_predictions = [
+            RankedPrediction(
+                rank=item["rank"],
+                category=item["category"],
+                confidence_score=item["confidence_score"],
+            )
+            for item in ranked
+        ]
+
+        return ClassificationResult(
+            ranked_predictions=ranked_predictions,
+            category_scores={k: float(v) for k, v in processed.all_scores.items()},
+            raw_decision_scores=raw.raw_decision_scores,
+            score_margin=round(float(processed.score_margin), 6),
+            multi_category_risk=raw.multi_category_risk,
+            predicted_category=processed.category,
+        )

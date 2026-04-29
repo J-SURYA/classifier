@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -34,6 +35,8 @@ class PageData:
     data_txt_path: str
     extraction_timestamp: str
     cache_hit: bool
+    scrape_seconds: float
+    extract_seconds: float
 
 
 class PageLoader:
@@ -51,14 +54,34 @@ class PageLoader:
 
         if self._cache_hit(folder):
             Logger.debug(f"Cache hit: {url_id}")
-            return self._read_artifacts(url, url_id, folder, cache_hit=True)
+            return self._read_artifacts(
+                url,
+                url_id,
+                folder,
+                cache_hit=True,
+                scrape_seconds=0.0,
+                extract_seconds=0.0,
+            )
 
         Logger.info(f"Cache miss for {url_id} — running pipeline")
+        scrape_start = time.perf_counter()
         await self._run_scrape(url, folder)
+        scrape_seconds = time.perf_counter() - scrape_start
+
+        extract_start = time.perf_counter()
         await asyncio.get_event_loop().run_in_executor(
             self._executor, self._run_extract, url, url_id, folder
         )
-        return self._read_artifacts(url, url_id, folder, cache_hit=False)
+        extract_seconds = time.perf_counter() - extract_start
+
+        return self._read_artifacts(
+            url,
+            url_id,
+            folder,
+            cache_hit=False,
+            scrape_seconds=scrape_seconds,
+            extract_seconds=extract_seconds,
+        )
 
     def _cache_hit(self, folder: Path) -> bool:
         """True only if every required file exists and is non-empty."""
@@ -105,7 +128,14 @@ class PageLoader:
         (folder / "data.txt").write_text(data["full_text"], encoding="utf-8")
 
     def _read_artifacts(
-        self, url: str, url_id: str, folder: Path, *, cache_hit: bool
+        self,
+        url: str,
+        url_id: str,
+        folder: Path,
+        *,
+        cache_hit: bool,
+        scrape_seconds: float,
+        extract_seconds: float,
     ) -> PageData:
         text = (folder / "data.txt").read_text(encoding="utf-8").strip()
         data_json = json.loads((folder / "data.json").read_text(encoding="utf-8"))
@@ -128,6 +158,8 @@ class PageLoader:
             data_txt_path=str(folder / "data.txt"),
             extraction_timestamp=ts,
             cache_hit=cache_hit,
+            scrape_seconds=float(scrape_seconds),
+            extract_seconds=float(extract_seconds),
         )
 
     @staticmethod

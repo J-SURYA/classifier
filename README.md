@@ -353,19 +353,24 @@ scraper  →  extractor  →  trainer  →  predictor
 
 ```json
 {
+  "version": "v20260428_180422_90p71_455273",
   "timestamp": "2026-04-13T10:22:00",
-  "model_file": "models/classifier.pkl",
+  "model_file": "models/classifier_v20260428_180422_90p71_455273.pkl",
   "sbert_model": "all-MiniLM-L6-v2",
-  "split_ratio": { "train": 0.75, "test": 0.25 },
+  "split_ratio": { "train": 0.80, "test": 0.20 },
   "stats": {
-    "categories": 5,
-    "total_train": 312,
-    "total_test": 104,
-    "accuracy": 0.9231
+    "categories": 15,
+    "total_train": 910,
+    "total_test": 226,
+    "accuracy": 0.9071,
+    "raw_accuracy": 0.8407,
+    "postprocessed_accuracy": 0.9071,
+    "total_train_seconds": 0.0
   },
   "classification_report": "...",
   "confusion_matrix": [[...]],
-  "categories": ["Blog", "FAQs", "Docs", "Tutorial", "Reference"],
+  "categories": ["API_Documentation", "Apps_Games", "Articles_Blogs_Help_Docs"],
+  "postprocess_params": { "...": "..." },
   "per_category": [
     {
       "category": "FAQs",
@@ -376,6 +381,127 @@ scraper  →  extractor  →  trainer  →  predictor
       "test": 21,
       "train_pages": [{ "file_id": "...", "url": "...", "word_count": 1240 }],
       "test_pages":  [{ "file_id": "...", "url": "...", "word_count": 860  }]
+    }
+  ],
+  "test_results": [
+    {
+      "file_id": "...",
+      "url": "...",
+      "expected_category": "...",
+      "predicted_category": "...",
+      "confidence_score": 0.0
+    }
+  ]
+}
+```
+
+## prediction.json — Output Report Structure
+
+```json
+{
+  "status": "success",
+  "source_url": "https://example.com",
+  "url_id": "abc123",
+  "model_version": "v20260428_180422_90p71_455273",
+  "input_text_hash": "...",
+  "cache_hit": false,
+  "source": {
+    "source_mode": "single_url",
+    "source_url": "https://example.com",
+    "csv_file_path": null,
+    "url_column": null,
+    "batch_id": null,
+    "folder_url": "prediction/abc123",
+    "raw_html_url": "prediction/abc123/raw.html",
+    "parsed_html_url": "prediction/abc123/parsed.html",
+    "extracted_json_url": "prediction/abc123/data.json",
+    "extracted_text_url": "prediction/abc123/data.txt",
+    "input_text_hash": "...",
+    "page_title": "Example Page",
+    "extraction_timestamp": "2026-04-29T10:00:00+00:00",
+    "model_version": "v20260428_180422_90p71_455273"
+  },
+  "classification": {
+    "predicted_category": "Company_Lead_Data",
+    "rejected_to_unknown": false,
+    "rejection_reasons": [],
+    "ranked_predictions": [
+      { "rank": 1, "category": "Company_Lead_Data", "confidence_score": 0.39 }
+    ],
+    "category_scores": { "Company_Lead_Data": 0.39 },
+    "score_margin": 0.06,
+    "multi_category_risk": false,
+    "postprocess_flags": [],
+    "postprocess_confidence_zone": "low",
+    "raw_predicted_category": "Company_Lead_Data",
+    "raw_ranked_predictions": [
+      { "rank": 1, "category": "Company_Lead_Data", "confidence_score": 0.29 }
+    ],
+    "raw_category_scores": { "Company_Lead_Data": 0.29 },
+    "raw_score_margin": 0.03
+  },
+  "evidence": {
+    "top_evidence_phrases": ["..."],
+    "category_keywords_matched": { "Company_Lead_Data": 2.0 },
+    "dominant_topic_terms": ["..."],
+    "heading_signals": ["..."],
+    "url_signal": ""
+  },
+  "content_quality": {
+    "content_length_words": 540,
+    "content_length_chars": 3452,
+    "extraction_quality": "good",
+    "has_boilerplate_risk": false,
+    "language_detected": "en",
+    "is_primary_language_match": true
+  },
+  "structure": {
+    "block_type_distribution": { "heading": 10, "paragraph": 20 },
+    "has_code_blocks": false,
+    "has_tables": false,
+    "heading_depth": 3,
+    "structured_content_ratio": 0.02
+  },
+  "review": {
+    "requires_review": false,
+    "review_reasons": [],
+    "auto_accept": true,
+    "outlier_score": 0.26
+  }
+}
+```
+
+## results.json — Output Report Structure
+
+```json
+{
+  "timestamp": "2026-04-29T10:00:00+00:00",
+  "source_mode": "single_url",
+  "stats": {
+    "total": 1,
+    "succeeded": 1,
+    "failed": 0,
+    "auto_accepted": 0,
+    "flagged_review": 1
+  },
+  "results": [
+    {
+      "url": "https://example.com",
+      "url_id": "abc123",
+      "status": "success",
+      "predicted_category": "Company_Lead_Data",
+      "confidence_score": 0.39,
+      "score_margin": 0.06,
+      "multi_category_risk": true,
+      "outlier_score": 0.26,
+      "requires_review": true,
+      "review_reasons": ["multi_category_risk"],
+      "auto_accept": false,
+      "extraction_quality": "good",
+      "language_detected": "en",
+      "model_version": "v20260428_180422_90p71_455273",
+      "folder_url": "prediction/abc123",
+      "cache_hit": false
     }
   ]
 }

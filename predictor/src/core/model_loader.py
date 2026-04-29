@@ -1,7 +1,10 @@
 """Model loader — deserialises versioned classifier.pkl with lazy SBERT."""
 
+import time
+
 import json
 import pickle
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -35,6 +38,9 @@ class ModelLoader:
         self._artifact: Optional[dict] = None
         self._embedder = None  # lazy
         self._models_dir: Path = Config.MODELS_DIR
+        self._load_seconds = 0.0
+        self._sbert_load_seconds = 0.0
+        self._embedder_lock = threading.Lock()
 
     def load(self, model_version: str = Config.DEFAULT_MODEL_VERSION) -> None:
         """Deserialise the requested model version.
@@ -45,8 +51,10 @@ class ModelLoader:
         Logger.info(f"Loading model: {pkl_path.name}")
 
         try:
+            start = time.perf_counter()
             with open(pkl_path, "rb") as fh:
                 artifact = pickle.load(fh)
+            self._load_seconds = time.perf_counter() - start
         except Exception as exc:
             raise ValueError(f"Cannot load model from {pkl_path}: {exc}") from exc
 
@@ -93,10 +101,15 @@ class ModelLoader:
     def embedder(self):
         """Lazy-load SentenceTransformer on first access."""
         if self._embedder is None:
-            from sentence_transformers import SentenceTransformer
+            with self._embedder_lock:
+                if self._embedder is None:
+                    from sentence_transformers import SentenceTransformer
 
-            Logger.info(f"Loading SBERT: {self._artifact['sbert_model']}")
-            self._embedder = SentenceTransformer(self._artifact["sbert_model"])
+                    Logger.info(f"Loading SBERT: {self._artifact['sbert_model']}")
+                    start = time.perf_counter()
+                    self._embedder = SentenceTransformer(self._artifact["sbert_model"])
+                    self._sbert_load_seconds = time.perf_counter() - start
+                    Logger.info(f"SBERT load time: {self._sbert_load_seconds:.4f}s")
         return self._embedder
 
     @property
@@ -130,3 +143,19 @@ class ModelLoader:
     @property
     def sbert_model_name(self) -> str:
         return self._artifact["sbert_model"]
+
+    @property
+    def temperature(self) -> float:
+        return float(self._artifact.get("temperature", Config.TEMPERATURE))
+
+    @property
+    def postprocess_params(self) -> dict:
+        return self._artifact.get("postprocess_params", {})
+
+    @property
+    def load_seconds(self) -> float:
+        return float(self._load_seconds)
+
+    @property
+    def sbert_load_seconds(self) -> float:
+        return float(self._sbert_load_seconds)

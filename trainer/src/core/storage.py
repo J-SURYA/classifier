@@ -50,11 +50,16 @@ class TrainerStorage:
                 "total_train": train_result.train_count,
                 "total_test": train_result.test_count,
                 "accuracy": round(train_result.accuracy, 4),
+                "raw_accuracy": round(train_result.raw_accuracy, 4),
+                "postprocessed_accuracy": round(train_result.postprocessed_accuracy, 4),
+                "total_train_seconds": round(train_result.total_train_seconds, 4),
             },
             "classification_report": train_result.classification_report,
             "confusion_matrix": train_result.confusion_matrix,
             "categories": train_result.categories,
+            "postprocess_params": train_result.postprocess_params,
             "per_category": per_category,
+            "test_results": train_result.test_results,
         }
         
         report_file = Config.REPORT_FILE_TEMPLATE.format(version=version)
