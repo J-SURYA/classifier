@@ -21,6 +21,7 @@ from ..core.evidence_analyzer import analyze_evidence
 from ..core.quality_analyzer import analyze_quality, analyze_structure
 from ..core.review_evaluator import evaluate_review
 from ..core.post_processor import PostProcessor
+from ..core.enhanced_post_processor import EnhancedPostProcessor
 from ..core.storage import PredictionStorage
 
 
@@ -34,6 +35,7 @@ class Predictor:
         self.page_loader = PageLoader()
         self.storage = PredictionStorage()
         self.post_processor = PostProcessor(self.model_loader, Config)
+        self.enhanced_post_processor = EnhancedPostProcessor(self.model_loader, Config)
         self._timing_full: List[float] = []
         self._timing_post_extract: List[float] = []
 
@@ -164,6 +166,25 @@ class Predictor:
                 structured_content=structured_content,
                 extraction_quality=quality.extraction_quality,
             )
+
+            refined_scores, primary_flags = self.enhanced_post_processor.apply_primary_detection(
+                ml_result=raw_classification,
+                embedding=page_embedding,
+                url=url,
+                data_json=page_data.data_json,
+                existing_scores=processed.all_scores,
+                confidence_zone=processed.confidence_zone,
+            )
+
+            if refined_scores != processed.all_scores:
+                refined_ranked = self.enhanced_post_processor._build_ranked(refined_scores)
+                processed.all_scores = refined_scores
+                processed.ranked_predictions = refined_ranked
+                processed.category = refined_ranked[0].category if refined_ranked else ""
+                processed.confidence = refined_ranked[0].confidence_score if refined_ranked else 0.0
+                processed.score_margin = self.post_processor._score_margin(refined_ranked)
+                if primary_flags:
+                    processed.flags.extend(primary_flags)
 
             classification = self._classification_from_processed(
                 raw=raw_classification,

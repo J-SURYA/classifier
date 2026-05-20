@@ -1,8 +1,10 @@
 """Model trainer using Sentence-BERT and Logistic Regression with chunking support."""
+import json
 import time
 import hashlib
 import pickle
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +19,10 @@ from sklearn.preprocessing import LabelEncoder
 from ..config import Config
 from ..core.data_loader import Page
 from ..utils.logger import Logger
+
+_PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 
 @dataclass
@@ -247,6 +253,14 @@ class ModelTrainer:
         raw_cm = confusion_matrix(y_test, raw_pred).tolist()
 
         test_results = []
+        enhanced = None
+        try:
+            from predictor.src.core.enhanced_post_processor import EnhancedPostProcessor
+
+            enhanced = EnhancedPostProcessor(model_loader=None, config=Config)
+        except Exception as exc:
+            Logger.warning(f"Enhanced post-processing unavailable: {exc}")
+
         for i, page in enumerate(test_pages):
             base_probs = self._softmax(logits[i:i + 1] / max(0.05, float(self.temperature)))[0]
             base_scores = {
@@ -260,6 +274,26 @@ class ModelTrainer:
                 self.postprocess_params,
                 page.word_count,
             )
+
+            enhanced_flags: List[str] = []
+            if enhanced:
+                try:
+                    data_json = {}
+                    if page.json_path:
+                        json_path = Path(page.json_path)
+                        if json_path.exists():
+                            data_json = json.loads(json_path.read_text(encoding="utf-8"))
+                    adjusted_scores, enhanced_flags = enhanced.apply_primary_detection(
+                        ml_result=None,
+                        embedding=X_test[i],
+                        url=page.url,
+                        data_json=data_json,
+                        existing_scores=adjusted_scores,
+                        confidence_zone=zone,
+                    )
+                except Exception as exc:
+                    enhanced_flags = ["enhanced_error"]
+                    Logger.warning(f"Enhanced post-process failed for {page.url}: {exc}")
 
             ordered = sorted(adjusted_scores.items(), key=lambda kv: kv[1], reverse=True)
             pred_category = ordered[0][0]
@@ -279,6 +313,7 @@ class ModelTrainer:
                     "confidence_score": round(top_conf, 6),
                     "score_margin": round(top_conf - second_conf, 6),
                     "postprocess_confidence_zone": zone,
+                    "enhanced_flags": enhanced_flags,
                     "word_count": page.word_count,
                     "chunk_count": page.chunk_count,
                     "raw_top_predictions": [

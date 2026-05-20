@@ -18,6 +18,7 @@ class Page:
     category: str
     text: str
     txt_path: str
+    json_path: str
     split: str
     word_count: int
     chunks: List[str] = field(default_factory=list)
@@ -125,7 +126,19 @@ class DataLoader:
                 skipped += 1
                 continue
             
-            page = self._create_page(file_id, url, category, text, str(txt_path), word_count)
+            json_path = entry.get("output_paths", {}).get("json", "")
+            if not json_path:
+                json_path = str(category_dir / file_id / Config.EXTRACTED_JSON)
+
+            page = self._create_page(
+                file_id,
+                url,
+                category,
+                text,
+                str(txt_path),
+                json_path,
+                word_count,
+            )
             loaded.append(page)
         
         if not loaded:
@@ -163,7 +176,7 @@ class DataLoader:
         return split
 
     def _create_page(self, file_id: str, url: str, category: str, 
-                     text: str, txt_path: str, word_count: int) -> dict:
+                     text: str, txt_path: str, json_path: str, word_count: int) -> dict:
         """Create page dict."""
         if Config.ENABLE_CHUNKING and word_count > Config.CHUNK_SIZE:
             chunks = self.chunker.chunk_text(text)
@@ -178,6 +191,7 @@ class DataLoader:
             "category": category,
             "text": text,
             "txt_path": txt_path,
+            "json_path": json_path,
             "word_count": word_count,
             "chunks": chunks,
             "chunk_count": chunk_count
@@ -197,6 +211,7 @@ class DataLoader:
             category=category,
             text=d["text"],
             txt_path=d["txt_path"],
+            json_path=d.get("json_path", ""),
             split=split,
             word_count=d["word_count"],
             chunks=d["chunks"],

@@ -11,6 +11,7 @@ class Config:
     # Source files
     EXTRACTOR_REPORT = "extractor.json"
     EXTRACTED_TEXT = "data.txt"
+    EXTRACTED_JSON = "data.json"
     
     # Train/test split
     TRAIN_RATIO = 0.80
